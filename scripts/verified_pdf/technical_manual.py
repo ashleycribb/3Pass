@@ -26,8 +26,12 @@ except ImportError:
     import verify_conversion as vc  # noqa: E402
 
 # Documented thresholds (not silent defaults).
-# Triage uses the same MIN_TEXT_CHARS as T1 (20). A usable born-digital page
-# also has alphanumeric ratio >= 0.4 and no replacement or NUL characters.
+# MIN_TEXT_CHARS (20) is recorded as a signal but does not, by itself,
+# classify a page as scanned. A page with a real text layer (text/font
+# objects or extractable characters), including sparse born-digital lines,
+# is born_digital. A usable born-digital layer also has alphanumeric
+# ratio >= 0.4 and no replacement or NUL characters; otherwise it is
+# broken_text_layer. Image-only pages with no text layer are scanned.
 ALNUM_RATIO_MIN = 0.4
 # Folio bands, as a fraction of page height, looking inward from the top and
 # bottom edges. Repeating lines must sit in the same band on nearby pages.
@@ -93,6 +97,7 @@ def triage_page(pdf_path, page_no, pdf=None) -> dict:
     alnum_ratio = (n_alnum / n_chars) if n_chars else 0.0
     n_replace = raw.count("\ufffd")
     n_null = raw.count("\x00")
+    layers = vc.page_layer_signals(pdf, page_no)
     signals = {
         "n_chars": n_chars,
         "n_words": n_words,
@@ -100,12 +105,17 @@ def triage_page(pdf_path, page_no, pdf=None) -> dict:
         "replacement_chars": n_replace,
         "nul_chars": n_null,
         "min_text_chars_threshold": vc.MIN_TEXT_CHARS,
+        "has_text_objects": layers["has_text_objects"],
+        "has_text_layer": layers["has_text_layer"],
+        "has_image_objects": layers["has_image_objects"],
     }
-    if n_chars < vc.MIN_TEXT_CHARS and pdf.is_blank(page_no):
+    if pdf.is_blank(page_no):
         klass = "blank"          # no text and nothing visible: complete, nothing to OCR
-    elif n_chars < vc.MIN_TEXT_CHARS:
+    elif not layers["has_text_layer"] and layers["has_image_objects"]:
         klass = "scanned"
-    elif alnum_ratio < ALNUM_RATIO_MIN or n_replace > 0 or n_null > 0:
+    elif layers["has_text_layer"] and (
+        alnum_ratio < ALNUM_RATIO_MIN or n_replace > 0 or n_null > 0
+    ):
         klass = "broken_text_layer"
     else:
         klass = "born_digital"

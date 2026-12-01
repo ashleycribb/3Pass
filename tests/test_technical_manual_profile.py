@@ -4,11 +4,15 @@ Fixtures are invented and generated at test time (see
 tests/fixtures/verified_pdf/make_technical_manual_pdf.py). No real manuals are
 used. Classification and verification rules this file pins down:
 
-* Page triage (pypdfium2): fewer than MIN_TEXT_CHARS (20) extractable characters
-  is `scanned`; otherwise a layer with alphanumeric ratio below 0.4, or with
-  replacement or NUL characters, is `broken_text_layer`; everything else is
-  `born_digital`. Signals are recorded per page. Scanned pages are held; there
-  is no OCR or VLM tier here.
+* Page triage (pypdfium2): a page with a real text layer (text/font objects
+  or extractable characters), including sparse born-digital lines shorter
+  than MIN_TEXT_CHARS (20), is `born_digital`. MIN_TEXT_CHARS is recorded as
+  a signal but does not, by itself, mark a page scanned. A layer with
+  alphanumeric ratio below 0.4, or with replacement or NUL characters, is
+  `broken_text_layer`. A page with no text layer and image coverage is
+  `scanned`. A page with no text and a single-colour render is `blank`.
+  Signals are recorded per page. Scanned pages are held; there is no OCR or
+  VLM tier here.
 * A table cell verifies only against text-layer characters inside its own bbox
   (plus the verifier's existing box tolerance). A stacked cell verifies when
   each of its lines is a contiguous span inside that box. Cells with no bbox,

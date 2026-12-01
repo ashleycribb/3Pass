@@ -241,13 +241,28 @@ def build_manual(out_dir: Path) -> dict:
 
 
 def build_scanned(out_dir: Path) -> Path:
-    """Image-only page: no extractable text layer."""
+    """Image-only page: no extractable text layer.
+
+    The gray rectangle is rasterized and placed as an image XObject so the
+    page has image coverage and no text/font objects. A vector-only draw
+    without an image is born-digital art, not a scan.
+    """
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     path = out_dir / "scanned.pdf"
+    src = pymupdf.open()
+    src_page = src.new_page(width=PAGE_W, height=PAGE_H)
+    src_page.draw_rect(
+        pymupdf.Rect(40, 40, 572, 752),
+        color=(0.2, 0.2, 0.2),
+        fill=(0.75, 0.75, 0.75),
+        width=1,
+    )
+    pix = src_page.get_pixmap(dpi=72, alpha=False)
+    src.close()
     doc = pymupdf.open()
     page = doc.new_page(width=PAGE_W, height=PAGE_H)
-    page.draw_rect(pymupdf.Rect(40, 40, 572, 752), color=(0.2, 0.2, 0.2), fill=(0.75, 0.75, 0.75), width=1)
+    page.insert_image(page.rect, pixmap=pix)
     doc.set_metadata({"title": "Scanned Page", "creationDate": "D:20261123000000Z", "modDate": "D:20261123000000Z"})
     doc.save(path, garbage=4, deflate=True, no_new_id=True)
     doc.close()

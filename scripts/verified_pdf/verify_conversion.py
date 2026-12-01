@@ -41,12 +41,51 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import pypdfium2 as pdfium
+from pypdfium2.raw import FPDF_PAGEOBJ_IMAGE, FPDF_PAGEOBJ_TEXT
 from PIL import Image, ImageStat
 
 WORD = re.compile(r"[^\W_]+", re.UNICODE)
 CAPTION = re.compile(r"^\s*(Figure|Fig\.|Table)\s*(\d+)\s*[:.]", re.I | re.M)
 PAD = 2.0          # points of tolerance around a box
 MIN_TEXT_CHARS = 20
+# Form XObject recursion depth for text/image object counts. Same documented
+# value as visual_html.FORM_MAX_DEPTH; not a silent fallback.
+FORM_MAX_DEPTH = 15
+
+
+def page_layer_signals(pdf, page_no) -> dict:
+    """Text-layer / font (text) objects vs image coverage for one 1-based page.
+
+    Character count is recorded but does not, by itself, decide whether a
+    page has a real text layer. A sparse born-digital line such as a PIN
+    still counts as a text layer.
+    """
+    page = pdf.doc[page_no - 1]
+    n_text = sum(
+        1
+        for _ in page.get_objects(filter=[FPDF_PAGEOBJ_TEXT], max_depth=FORM_MAX_DEPTH)
+    )
+    n_image = sum(
+        1
+        for _ in page.get_objects(filter=[FPDF_PAGEOBJ_IMAGE], max_depth=FORM_MAX_DEPTH)
+    )
+    n_chars = len((pdf.page_text(page_no) or "").strip())
+    has_text_objects = n_text > 0
+    has_text_layer = has_text_objects or n_chars > 0
+    return {
+        "n_text_objects": n_text,
+        "n_image_objects": n_image,
+        "has_text_objects": has_text_objects,
+        "has_image_objects": n_image > 0,
+        "has_text_layer": has_text_layer,
+        "n_chars": n_chars,
+    }
+
+
+def page_has_real_text_layer(pdf, page_no) -> bool:
+    """True when the page has text objects or extractable text-layer characters."""
+    return page_layer_signals(pdf, page_no)["has_text_layer"]
+
 
 
 def norm_text(s: str) -> str:
@@ -319,15 +358,18 @@ def verify(pdf_path: Path, conv_dir: Path, only=GROUPS, write=True, profile=None
     page_covered = {p: Counter() for p in range(1, n_pages + 1)}
     no_text_layer = set()
 
-    # T1
+    # T1: presence of a real text layer (text/font objects or extractable
+    # text), not character count alone. Sparse born-digital pages (e.g. a
+    # 15-character PIN) pass. Image-only scanned pages and other pages
+    # with no text layer are flagged. Blank pages stay T1-blank.
     for p in range(1, n_pages + 1):
-        if len(pdf.page_text(p).strip()) < MIN_TEXT_CHARS and pdf.is_blank(p):
+        if pdf.is_blank(p):
             passed["T1-blank"] += 1      # intentionally blank page: nothing on it to lose
-        elif len(pdf.page_text(p).strip()) < MIN_TEXT_CHARS:
+        elif page_has_real_text_layer(pdf, p):
+            passed["T1"] += 1
+        else:
             no_text_layer.add(p)
             flag("T1", "page has no usable text layer (scanned/image page); content cannot be verified automatically", p)
-        else:
-            passed["T1"] += 1
 
     # T5: items outside the reading tree would be silently dropped from the verified view
     for kind in ("texts", "tables", "pictures"):
