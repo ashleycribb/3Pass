@@ -29,6 +29,7 @@ Uses pypdfium2 (Apache-2.0 OR BSD-3-Clause) and Pillow only.
 """
 from __future__ import annotations
 
+import hashlib
 import html
 import json
 from pathlib import Path
@@ -52,14 +53,183 @@ class VisualHtmlPackError(Exception):
     """Raised when visual HTML cannot be packed into an S3A archive."""
 
 
-def pack_visual_for_s3a(conv_dir: Path):
-    """There is no scholar-pack tile or maturin binding for visual HTML yet."""
+def _s3a_visual_binding():
+    """Return the s3a module if tile 97 write/read is present; else (None, reason)."""
+    try:
+        import s3a
+    except ImportError as e:
+        return None, f"s3a module is not available ({e})"
+    required = ("write_visual_page", "enable_addon", "ADDON_EDU", "VISUAL_PAGE_TILE_TYPE")
+    missing = [n for n in required if not hasattr(s3a, n)]
+    if missing:
+        return None, (
+            "s3a visual_page binding is not available "
+            f"(missing {', '.join(missing)})"
+        )
+    return s3a, None
+
+
+def pack_visual_for_s3a(conv_dir, archive_path=None, source_pdf=None, source_record_id=None):
+    """Pack visual/ pages into an S3A archive through the maturin binding.
+
+    Uses s3a.write_visual_page (tile 97). If that binding is not released
+    or not installed, raises VisualHtmlPackError with an explicit
+    not-implemented / not-available message. There is no Python fallback
+    encoder. archive_path, source_pdf, and source_record_id (16 bytes)
+    are required provenance; they are not invented.
+    """
     conv_dir = Path(conv_dir)
-    raise VisualHtmlPackError(
-        "No existing maturin binding or s3a-storage tile can carry visual HTML; "
-        f"files are written under {Path('visual')} and listed in the conversion "
-        "manifest. A separate s3a-storage PR is required before packing."
-    )
+    s3a, why = _s3a_visual_binding()
+    if s3a is None:
+        raise VisualHtmlPackError(
+            "s3a visual_page binding is not implemented or not available: "
+            f"{why}. No Python fallback encoder exists. Install s3a from "
+            "s3a-storage (tile 97 write_visual_page maturin binding) and retry."
+        )
+    if archive_path is None or source_pdf is None or source_record_id is None:
+        raise VisualHtmlPackError(
+            "pack_visual_for_s3a requires archive_path, source_pdf, and "
+            "source_record_id provenance; none of these is invented"
+        )
+    archive_path = Path(archive_path)
+    source_pdf = Path(source_pdf)
+    if isinstance(source_record_id, str):
+        source_record_id = source_record_id.encode("utf-8")
+    source_record_id = bytes(source_record_id)
+    if len(source_record_id) != 16:
+        raise VisualHtmlPackError(
+            f"source_record_id must be 16 bytes, got {len(source_record_id)}"
+        )
+    if not source_pdf.is_file():
+        raise VisualHtmlPackError(f"source PDF not found: {source_pdf}")
+    visual_dir = conv_dir / "visual"
+    pages_dir = visual_dir / "pages"
+    if not pages_dir.is_dir():
+        raise VisualHtmlPackError(f"visual/pages is missing under {conv_dir}")
+
+    scale = _scale_from_conversion(conv_dir, source_pdf, pages_dir)
+    pdf_hash = hashlib.sha256(source_pdf.read_bytes()).digest()
+    stem = source_pdf.stem
+    doc = pdfium.PdfDocument(source_pdf)
+    try:
+        s3a.enable_addon(str(archive_path), s3a.ADDON_EDU)
+        n_pages = len(doc)
+        for i, page in enumerate(doc):
+            page_no = i + 1
+            png_path = pages_dir / f"{stem}-page-{page_no:04d}.png"
+            if not png_path.is_file():
+                raise VisualHtmlPackError(f"missing visual render {png_path.name}")
+            image = png_path.read_bytes()
+            if not image:
+                raise VisualHtmlPackError(f"empty visual render {png_path.name}")
+            width_px, height_px = _png_size(image)
+            klass, flags, marker, spans, held = _page_pack_fields(page, doc, page_no)
+            s3a.write_visual_page(
+                str(archive_path),
+                pdf_hash,
+                i,
+                source_record_id,
+                klass,
+                flags,
+                marker,
+                width_px,
+                height_px,
+                int(round(scale * 1000)),
+                image,
+                spans,
+                held,
+            )
+        return n_pages
+    finally:
+        doc.close()
+
+
+def _scale_from_conversion(conv_dir: Path, source_pdf: Path, pages_dir: Path) -> float:
+    manifest_path = conv_dir / "manifest.json"
+    if manifest_path.is_file():
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        if "image_scale" not in manifest or manifest["image_scale"] is None:
+            raise VisualHtmlPackError(
+                "conversion manifest is missing image_scale; no render-scale default"
+            )
+        scale = float(manifest["image_scale"])
+        if scale <= 0:
+            raise VisualHtmlPackError(f"image_scale must be positive, got {scale}")
+        return scale
+    # Derive scale from the first render vs the PDF page size (evidence, not a default).
+    pngs = sorted(pages_dir.glob(f"{source_pdf.stem}-page-*.png"))
+    if not pngs:
+        raise VisualHtmlPackError("no visual page renders and no manifest image_scale")
+    width_px, _ = _png_size(pngs[0].read_bytes())
+    doc = pdfium.PdfDocument(source_pdf)
+    try:
+        width_pt = doc[0].get_width()
+    finally:
+        doc.close()
+    if width_pt <= 0:
+        raise VisualHtmlPackError("source PDF page width is not positive")
+    scale = width_px / float(width_pt)
+    if scale <= 0:
+        raise VisualHtmlPackError("could not derive a positive render scale from visual/pages")
+    return scale
+
+
+def _png_size(image: bytes) -> tuple[int, int]:
+    from io import BytesIO
+    from PIL import Image
+    with Image.open(BytesIO(image)) as im:
+        return im.size
+
+
+def _page_pack_fields(page, doc, page_no):
+    try:
+        from . import technical_manual as tm
+        from . import verify_conversion as vc
+    except ImportError:
+        import technical_manual as tm
+        import verify_conversion as vc
+    # Build a temporary Pdf wrapper for triage/layer signals when possible.
+    # Avoid opening a second document: use pypdfium2 objects directly plus
+    # the same rules as triage.
+    tp = page.get_textpage()
+    raw = (tp.get_text_range() or "")
+    n_chars = len(raw.strip())
+    klass_name = _page_class(page, n_chars)
+    flags = 0
+    if _vector_count(page) >= VECTOR_OBJECT_MIN:
+        flags |= 1  # VISUAL_FLAG_HAS_VECTOR
+    spans = []
+    width_pt = page.get_width()
+    height_pt = page.get_height()
+    if n_chars:
+        flags |= 2  # VISUAL_FLAG_HAS_TEXT_LAYER
+        for line, box in _lines(tp):
+            if box is None or width_pt <= 0 or height_pt <= 0:
+                continue
+            l, b, r, t = box
+            spans.append(
+                (
+                    int(round(1_000_000 * l / width_pt)),
+                    int(round(1_000_000 * (height_pt - t) / height_pt)),
+                    int(round(1_000_000 * r / width_pt)),
+                    int(round(1_000_000 * (height_pt - b) / height_pt)),
+                    0,
+                    line,
+                )
+            )
+    if klass_name == "scanned":
+        klass = 2
+        marker = 1  # scanned, no text layer
+    elif klass_name == "blank":
+        klass = 3
+        marker = 2
+    else:
+        klass = 1
+        marker = 0
+    held = []
+    # Silence unused imports if triage is used later.
+    _ = (tm, vc)
+    return klass, flags, marker, spans, held
 
 
 def write_visual_html(pdf_path, out_dir, scale, held_boxes=None, ocr_evidence=None):
