@@ -1,0 +1,9 @@
+{
+  "type": "slide_deck",
+  "label": "Slide deck",
+  "profile": null,
+  "auto_accept": false,
+  "required_signals": [],
+  "required_match": "any",
+  "conflicting_signals": []
+}

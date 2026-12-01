@@ -1,0 +1,15 @@
+{
+  "type": "form",
+  "label": "Form",
+  "profile": null,
+  "auto_accept": true,
+  "required_signals": [
+    "form_field"
+  ],
+  "required_match": "all",
+  "conflicting_signals": [
+    "scholarly_heading",
+    "manual_identifier",
+    "running_folio"
+  ]
+}

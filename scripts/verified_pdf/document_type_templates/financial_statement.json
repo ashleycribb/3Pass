@@ -1,0 +1,9 @@
+{
+  "type": "financial_statement",
+  "label": "Financial statement",
+  "profile": null,
+  "auto_accept": false,
+  "required_signals": [],
+  "required_match": "any",
+  "conflicting_signals": []
+}

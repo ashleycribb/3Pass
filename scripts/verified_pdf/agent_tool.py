@@ -677,11 +677,14 @@ def build_parser():
     a1.add_argument("--workers", type=int, default=None,
                     help="max parallel Docling shards for --parallel (default: cpu_count). Use 2 on a 15 GB machine.")
     a1.add_argument("--profile", choices=["academic", "technical_manual"], default=None,
-                    help="document profile. technical_manual skips GROBID, detects running folios, "
+                    help="primary human answer for the document type (no reviewer). "
+                         "academic and technical_manual select those extraction profiles. "
+                         "technical_manual skips GROBID, detects running folios, "
                          "and records page triage and table-cell review fields.")
     a1.add_argument("--document-type", choices=list(dt.DOCUMENT_TYPES), default=None,
-                    help="the document type, as answered by a named person (needs --reviewer). Without it "
-                         "and without --profile, ingest detects the type and asks when it is unsure.")
+                    help="optional human answer for the document type (needs --reviewer). "
+                         "--profile is the primary answer for types that have a profile. "
+                         "Without either flag, ingest detects the type and asks when it is unsure.")
     a1.add_argument("--reviewer", default=None, help="name of the person answering --document-type")
     scan_help = ("JSON file with the scan-agreement thresholds max_character_error_rate and "
                  "min_inked_region_coverage (no defaults). Without it, scanned pages stay held.")

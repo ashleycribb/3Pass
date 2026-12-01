@@ -1,0 +1,15 @@
+{
+  "type": "academic_paper",
+  "label": "Academic paper",
+  "profile": "academic",
+  "auto_accept": true,
+  "required_signals": [
+    "scholarly_heading"
+  ],
+  "required_match": "all",
+  "conflicting_signals": [
+    "manual_identifier",
+    "running_folio",
+    "form_field"
+  ]
+}
