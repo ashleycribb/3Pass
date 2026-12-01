@@ -261,6 +261,15 @@ def build_verified_view(pdf_path: Path, conv_dir: Path, report=None, profile=Non
     (tmp / f"{stem}.verified.json").write_text(json.dumps(view, indent=2, ensure_ascii=False), encoding="utf-8")
     shutil.rmtree(out, ignore_errors=True)
     tmp.rename(out)
+    try:
+        from . import visual_html
+    except ImportError:
+        import visual_html
+    manifest_path = conv_dir / "manifest.json"
+    if manifest_path.is_file():
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        if "image_scale" in manifest:
+            visual_html.refresh_from_conversion(pdf_path, conv_dir, view)
     return view
 
 

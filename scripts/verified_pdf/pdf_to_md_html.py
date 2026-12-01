@@ -172,6 +172,11 @@ def write_outputs(doc, pdf: Path, out: Path, warnings, t0, ocr, scale, grobid=No
             (out / f"{pdf.stem}.md").write_text(md, encoding="utf-8")
         else:
             warnings.append("stacked table headers left as Docling wrote them: Markdown table count differs")
+    try:
+        from . import visual_html
+    except ImportError:
+        import visual_html
+    visual_html.write_visual_html(pdf, out, scale)
     manifest = {
         "source_pdf": pdf.name,
         "source_sha256": hashlib.sha256(pdf.read_bytes()).hexdigest(),
