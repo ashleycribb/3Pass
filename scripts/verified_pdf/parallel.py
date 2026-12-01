@@ -227,7 +227,7 @@ def shard_worker(pdf: str, first: int, last: int, ocr: bool, scale: float, threa
 
 
 def run_shards(pdf: Path, out_root: Path, ocr=False, scale=2.0, grobid=None, workers=None, profile=None,
-               scan_agreement_config=None) -> dict:
+               scan_agreement_config=None, document_type=None) -> dict:
     """Split the PDF into contiguous page ranges, convert each with the unchanged serial pipeline in
     its own process, join them in page order, then run the check groups in parallel."""
     import pypdfium2 as pdfium
@@ -254,7 +254,7 @@ def run_shards(pdf: Path, out_root: Path, ocr=False, scale=2.0, grobid=None, wor
     manifest = _conv().write_outputs(doc, pdf, out, warnings, t0, ocr, scale, grobid, extra={
         "mode": f"parallel (page shards: {[(cuts[i] + 1, cuts[i + 1]) for i in range(n)]})",
         "tools": {k: version(k) for k in ("docling", "docling-core", "docling-ibm-models", "pypdfium2")},
-    })
+    }, document_type=document_type)
     return _verify_and_view(pdf, out, manifest, timings, t0, ctx, workers, list(vc.GROUPS), [],
                             profile=profile, scan_agreement_config=scan_agreement_config)
 

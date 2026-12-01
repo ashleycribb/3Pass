@@ -140,7 +140,8 @@ def test_ingest_forwards_workers_to_run_shards(tmp_path, monkeypatch):
     monkeypatch.setitem(sys.modules, "parallel", fake_mod)
     monkeypatch.setitem(sys.modules, "verified_pdf.parallel", fake_mod)
 
-    results = at.ingest([pdf], tmp_path / "out", parallel=True, workers=2)
+    # The PDF bytes are not a real PDF, so no document type can be detected; the profile is the human answer.
+    results = at.ingest([pdf], tmp_path / "out", parallel=True, workers=2, profile="academic")
     assert called.get("workers") == 2
     assert results[0]["status"] == "VERIFIED"
 

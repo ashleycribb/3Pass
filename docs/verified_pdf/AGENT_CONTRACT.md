@@ -111,3 +111,13 @@ This is the human procedure for scan-agreement and held scan blocks, in addition
    - `evidence.ocr_text_sha256` — both OCR texts' hashes
    - `evidence.crop_sha256`
 4. **The tool never auto-promotes.** Dual-OCR agreement never sets `verified`. Only a named human can set `human_verified`.
+
+## Document type (the first step of ingest)
+
+Before any extraction profile runs, ingest names the document type of the whole file (not the per-page class). The record is in `manifest.json` under `document_type`, on the review page as a banner, and on the visual HTML `<body>` as `data-document-type` and `data-detection-status`.
+
+- `accepted`: exactly one type's required signals are present (see `scripts/verified_pdf/document_type.py`). Detects `academic_paper` (a lone "Abstract" or "References" heading), `technical_manual` (a `TM <n>-<n>` or `TO <n>-<n>` identifier in the header or footer band) and `form` (a PDF form field). Nothing else is auto-accepted.
+- `abstained`: no required signal, or two types conflict. Ingest returns `NEEDS_DOCUMENT_TYPE` with a question, runs no converter, GROBID or verification, and does not use the academic profile. It still writes the visual HTML.
+- `human_set`: a person answered with `--profile` or with `--document-type` plus `--reviewer`. The answer is used as given.
+- A type with no extraction profile yet (`form`, `slide_deck`, `financial_statement`, `other`) returns `STRUCTURED_EXTRACTION_HELD`: visual HTML is written, structured extraction waits. Treat it like `FAILED` for content: no verified view exists.
+- `rebuild` uses the recorded profile when `--profile` is not given, and refuses a held or unresolved conversion.

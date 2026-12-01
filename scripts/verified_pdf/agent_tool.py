@@ -31,10 +31,14 @@ from pathlib import Path
 try:
     from . import verify_conversion as vc
     from . import inventory as inv_mod
+    from . import document_type as dt
+    from . import held_document
 except ImportError:  # run directly as `python scripts/verified_pdf/agent_tool.py`
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import verify_conversion as vc  # noqa: E402
     import inventory as inv_mod  # noqa: E402
+    import document_type as dt  # noqa: E402
+    import held_document  # noqa: E402
 
 # Flags that put the content of a specific block at risk -> that block is held.
 CONTENT_RISK = {"T2", "T4", "B1", "B2", "B3", "F1", "E1"}
@@ -582,28 +586,44 @@ def load_scan_config(path):
     return cfg
 
 
+def resolve_rebuild_profile(conv_dir, profile=None):
+    """The profile for `rebuild`: --profile if given, else the one recorded in the manifest at ingest."""
+    return dt.resolve_rebuild_profile(conv_dir, profile)
+
+
 def ingest(pdfs, out: Path, ocr=False, grobid=None, parallel=False, workers=None, profile=None,
-           scan_agreement_config=None) -> list:
-    try:
-        from . import pdf_to_md_html as conv
-    except ImportError:
-        import pdf_to_md_html as conv
+           scan_agreement_config=None, document_type=None, reviewer=None) -> list:
+    """Name the document type first, then run the extraction profile that type has.
+
+    A person's answer (profile, or document_type with a reviewer) is used as given. Otherwise the
+    type is detected (document_type.py). If it is not known, or it has no profile yet, this writes
+    the visual HTML and holds structured extraction: it never falls back to the academic profile."""
     results = []
     for pdf in pdfs:
         pdf = Path(pdf)
         try:
+            record = dt.resolve_document_type(pdf, profile=profile, document_type=document_type,
+                                              reviewer=reviewer)
+            if dt.extraction_state(record) != "profile":
+                results.append(held_document.write_held_outputs(pdf, out, record))
+                continue
+            try:
+                from . import pdf_to_md_html as conv
+            except ImportError:
+                import pdf_to_md_html as conv
             if parallel:
                 try:
                     from . import parallel as par
                 except ImportError:
                     import parallel as par
-                v = par.run_shards(pdf, out, ocr=ocr, grobid=grobid, workers=workers, profile=profile,
-                                   scan_agreement_config=scan_agreement_config)["view"]
+                v = par.run_shards(pdf, out, ocr=ocr, grobid=grobid, workers=workers, profile=record["profile"],
+                                   scan_agreement_config=scan_agreement_config, document_type=record)["view"]
             else:
-                conv.convert(pdf, out, ocr=ocr, grobid=grobid)
-                v = build_verified_view(pdf, out / pdf.stem, profile=profile,
+                conv.convert(pdf, out, ocr=ocr, grobid=grobid, document_type=record)
+                v = build_verified_view(pdf, out / pdf.stem, profile=record["profile"],
                                         scan_agreement_config=scan_agreement_config)
             results.append({"pdf": pdf.name, "status": v["document_status"], "counts": v["counts"],
+                            "document_type": record,
                             "reading_order_verified": v["reading_order_verified"],
                             "incomplete_pages": [p["page"] for p in v["pages"] if not p["complete"]],
                             "verified_json": str(out / pdf.stem / "verified" / f"{pdf.stem}.verified.json"),
@@ -659,6 +679,10 @@ def build_parser():
     a1.add_argument("--profile", choices=["academic", "technical_manual"], default=None,
                     help="document profile. technical_manual skips GROBID, detects running folios, "
                          "and records page triage and table-cell review fields.")
+    a1.add_argument("--document-type", choices=list(dt.DOCUMENT_TYPES), default=None,
+                    help="the document type, as answered by a named person (needs --reviewer). Without it "
+                         "and without --profile, ingest detects the type and asks when it is unsure.")
+    a1.add_argument("--reviewer", default=None, help="name of the person answering --document-type")
     scan_help = ("JSON file with the scan-agreement thresholds max_character_error_rate and "
                  "min_inked_region_coverage (no defaults). Without it, scanned pages stay held.")
     a1.add_argument("--scan-config", type=Path, default=None, help=scan_help)
@@ -678,9 +702,12 @@ def main():
     if a.cmd == "ingest":
         res = ingest(a.pdfs, a.out, a.ocr, a.grobid, a.parallel, getattr(a, "workers", None),
                      profile=getattr(a, "profile", None),
-                     scan_agreement_config=load_scan_config(a.scan_config))
+                     scan_agreement_config=load_scan_config(a.scan_config),
+                     document_type=a.document_type, reviewer=a.reviewer)
         print(json.dumps(res, indent=2))
-        sys.exit(1 if any(r["status"] == "FAILED" for r in res) else 0)
+        # 1: a file failed. 2: a file needs a person to name its document type.
+        sys.exit(1 if any(r["status"] == "FAILED" for r in res)
+                 else 2 if any(r["status"] == "NEEDS_DOCUMENT_TYPE" for r in res) else 0)
     if a.cmd == "blocks":
         print(json.dumps(get_blocks(a.converted_dir, a.include_held), indent=2, ensure_ascii=False))
     if a.cmd == "check-quote":
@@ -688,7 +715,12 @@ def main():
         print(json.dumps(r, indent=2))
         sys.exit(0 if r["found"] else 3)
     if a.cmd == "rebuild":
-        v = build_verified_view(a.pdf, a.converted_dir, profile=a.profile,
+        try:
+            profile = resolve_rebuild_profile(a.converted_dir, a.profile)
+        except dt.DocumentTypeError as exc:
+            print(json.dumps({"status": "FAILED", "error": str(exc)}, indent=2))
+            sys.exit(1)
+        v = build_verified_view(a.pdf, a.converted_dir, profile=profile,
                                 scan_agreement_config=load_scan_config(a.scan_config))
         print(json.dumps({"status": v["document_status"], "counts": v["counts"]}, indent=2))
     if a.cmd == "mcp":
@@ -696,9 +728,13 @@ def main():
         srv = FastMCP("verified-pdf")
 
         @srv.tool()
-        def ingest_pdf(pdf_path: str, out_dir: str = "converted") -> str:
-            """Convert a PDF and build its verified view. Returns status and where the verified JSON is."""
-            return json.dumps(ingest([pdf_path], Path(out_dir)))
+        def ingest_pdf(pdf_path: str, out_dir: str = "converted", profile: str = "",
+                       document_type: str = "", reviewer: str = "") -> str:
+            """Name the PDF's document type, then convert it and build its verified view. If the type is not
+            known, the result is NEEDS_DOCUMENT_TYPE with a question for a person; answer it by calling again
+            with profile, or with document_type and the reviewer's name. A type with no profile yet is held."""
+            return json.dumps(ingest([pdf_path], Path(out_dir), profile=profile or None,
+                                     document_type=document_type or None, reviewer=reviewer or None))
 
         @srv.tool()
         def get_verified_blocks(converted_dir: str, include_held: bool = False) -> str:

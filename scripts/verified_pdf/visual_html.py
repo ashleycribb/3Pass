@@ -232,10 +232,12 @@ def _page_pack_fields(page, doc, page_no):
     return klass, flags, marker, spans, held
 
 
-def write_visual_html(pdf_path, out_dir, scale, held_boxes=None, ocr_evidence=None):
+def write_visual_html(pdf_path, out_dir, scale, held_boxes=None, ocr_evidence=None, document_type=None):
     """Write visual/<stem>.visual.html and visual/pages/* renders under out_dir.
 
     Does not write or overwrite out_dir/<stem>.html (the semantic conversion).
+    document_type is the record from document_type.py (or None); it is marked on <body> as
+    data-document-type and data-detection-status. Per-page markers are unchanged.
     """
     if scale is None:
         raise TypeError("scale is required; there is no silent default")
@@ -275,7 +277,7 @@ def write_visual_html(pdf_path, out_dir, scale, held_boxes=None, ocr_evidence=No
         doc.close()
 
     html_path = visual_dir / f"{pdf_path.stem}.visual.html"
-    html_path.write_text(_document(pdf_path.name, sections), encoding="utf-8")
+    html_path.write_text(_document(pdf_path.name, sections, document_type), encoding="utf-8")
     return html_path
 
 
@@ -292,7 +294,8 @@ def refresh_from_conversion(pdf_path, conv_dir, view=None):
     if "image_scale" not in manifest:
         raise VisualHtmlPackError("manifest.json has no image_scale; a scale cannot be invented")
     held, ocr = _evidence_from_view(view, conv_dir)
-    return write_visual_html(pdf_path, conv_dir, manifest["image_scale"], held_boxes=held, ocr_evidence=ocr)
+    return write_visual_html(pdf_path, conv_dir, manifest["image_scale"], held_boxes=held, ocr_evidence=ocr,
+                             document_type=manifest.get("document_type"))
 
 
 def _evidence_from_view(view, conv_dir: Path):
@@ -500,8 +503,15 @@ def _css_box(box, width_pt, height_pt, origin: str) -> str | None:
     )
 
 
-def _document(title: str, sections: list[str]) -> str:
+def _document(title: str, sections: list[str], document_type=None) -> str:
     body = "\n".join(sections)
+    body_attrs = ""
+    if document_type is not None:
+        try:
+            from . import document_type as dt
+        except ImportError:
+            import document_type as dt
+        body_attrs = " " + dt.attributes(document_type)
     return f"""<!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8">
@@ -516,7 +526,7 @@ body{{margin:0;background:#5c5c5c;font-family:system-ui,sans-serif;color:#111}}
 .pdf-page-marker,.ocr-held-transcript{{position:absolute;left:8px;bottom:8px;background:#fff4e5;border-left:4px solid #d97706;padding:.3rem .6rem;font-size:14px}}
 </style>
 </head>
-<body>
+<body{body_attrs}>
 {body}
 </body></html>
 """

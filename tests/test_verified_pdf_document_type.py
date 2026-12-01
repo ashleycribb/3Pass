@@ -211,7 +211,7 @@ def test_scanned_file_does_not_come_back_as_academic(dt, tmp_path):
 def test_profile_is_a_valid_human_answer_without_running_detection(dt, tmp_path, monkeypatch):
     def boom(*a, **k):
         raise AssertionError("detection must not run when a human has answered")
-    monkeypatch.setattr(dt, "detect_document_type", boom)
+    monkeypatch.setattr("scripts.verified_pdf.document_type.detect_document_type", boom)
     rec = dt.resolve_document_type(build_letter(tmp_path), profile="technical_manual")
     assert rec["status"] == "human_set"
     assert rec["type"] == "technical_manual"

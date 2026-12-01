@@ -53,14 +53,15 @@ def grobid_tei(pdf: Path, url: str):
     return r.text
 
 
-def convert(pdf: Path, out_root: Path, ocr=False, scale=2.0, grobid=None) -> dict:
+def convert(pdf: Path, out_root: Path, ocr=False, scale=2.0, grobid=None, document_type=None) -> dict:
     out = out_root / pdf.stem
     (out / "images").mkdir(parents=True, exist_ok=True)
     (out / "tables").mkdir(exist_ok=True)
     t0 = time.time()
     result = build_converter(ocr, scale).convert(pdf)
     warnings = [str(e) for e in (result.errors or [])]
-    return write_outputs(result.document, pdf, out, warnings, t0, ocr, scale, grobid)
+    return write_outputs(result.document, pdf, out, warnings, t0, ocr, scale, grobid,
+                         document_type=document_type)
 
 
 def header_rows(item) -> int:
@@ -120,9 +121,12 @@ def _md_table_blocks(md: str):
         prev = cur
 
 
-def write_outputs(doc, pdf: Path, out: Path, warnings, t0, ocr, scale, grobid=None, extra=None) -> dict:
+def write_outputs(doc, pdf: Path, out: Path, warnings, t0, ocr, scale, grobid=None, extra=None,
+                  document_type=None) -> dict:
     """Write .md, .html, .docling.json, images/, tables/*.csv and manifest.json for a DoclingDocument.
-    Shared by the serial converter and the anchor-and-workers path (parallel.py)."""
+    Shared by the serial converter and the anchor-and-workers path (parallel.py).
+    document_type is the record from document_type.py; when given it is marked on the visual HTML
+    and written to the manifest as "document_type"."""
     (out / "images").mkdir(parents=True, exist_ok=True)
     (out / "tables").mkdir(exist_ok=True)
 
@@ -176,7 +180,7 @@ def write_outputs(doc, pdf: Path, out: Path, warnings, t0, ocr, scale, grobid=No
         from . import visual_html
     except ImportError:
         import visual_html
-    visual_html.write_visual_html(pdf, out, scale)
+    visual_html.write_visual_html(pdf, out, scale, document_type=document_type)
     manifest = {
         "source_pdf": pdf.name,
         "source_sha256": hashlib.sha256(pdf.read_bytes()).hexdigest(),
@@ -189,6 +193,7 @@ def write_outputs(doc, pdf: Path, out: Path, warnings, t0, ocr, scale, grobid=No
         "image_scale": scale,
         "seconds": round(time.time() - t0, 1),
         "tools": {"docling": version("docling"), "docling-core": version("docling-core")},
+        **({"document_type": document_type} if document_type is not None else {}),
         **(extra or {}),
         "warnings": warnings,
         "outputs": sorted(str(p.relative_to(out)) for p in out.rglob("*") if p.is_file()),
