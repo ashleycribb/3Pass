@@ -702,6 +702,19 @@ def write_review_html(conv_dir: Path, rep):
         rows.append(f"<tr><td>{f['id']}</td><td>{f['page'] or ''}</td><td>{html.escape(f['detail'])}"
                     f"<pre>{html.escape(f.get('extracted') or '')}</pre></td><td>{img}</td></tr>")
     body = "\n".join(rows) or "<tr><td colspan=4>No flags: every automated check passed.</td></tr>"
+    visual_panel = ""
+    visual_files = sorted((Path(conv_dir) / "visual").glob("*.visual.html")) if (Path(conv_dir) / "visual").is_dir() else []
+    if visual_files:
+        rel = (Path("..") / "visual" / visual_files[0].name).as_posix()
+        visual_panel = (
+            f'<section id="visual-pages" class="visual-pages">'
+            f"<h2>Visual pages</h2>"
+            f"<p>Page-faithful view for human verification. Held items are outlined, not withheld.</p>"
+            f'<p><a href="{html.escape(rel)}">Open visual pages</a></p>'
+            f'<iframe src="{html.escape(rel)}" title="Visual pages" '
+            f'style="width:100%;min-height:80vh;border:1px solid #ccc"></iframe>'
+            f"</section>"
+        )
     (conv_dir / "review" / "review.html").write_text(f"""<!doctype html><meta charset="utf-8">
 <title>Review: {html.escape(rep['source_pdf'])}</title>
 <style>body{{font-family:system-ui,sans-serif;margin:2rem;color:#222}}table{{border-collapse:collapse;width:100%}}
@@ -712,7 +725,8 @@ pre{{white-space:pre-wrap;background:#f6f6f6;padding:.3rem}}</style>
 Flags: {html.escape(json.dumps(rep['flag_counts']))}.</p>
 <p>For each flag, compare the PDF crop with the output, fix the .md/.html if needed, then record a decision
 in <code>decisions.json</code> (accept, corrected, or not_an_error) with your name.</p>
-<table><tr><th>ID</th><th>Page</th><th>Issue / extracted text</th><th>PDF region</th></tr>{body}</table>""",
+<table><tr><th>ID</th><th>Page</th><th>Issue / extracted text</th><th>PDF region</th></tr>{body}</table>
+{visual_panel}""",
                                                          encoding="utf-8")
 
 
