@@ -109,3 +109,69 @@ def build_running_header_only(out_dir: Path) -> Path:
             page.insert_text((72, 100), "Abstract", fontsize=13, fontname="hebo")
             page.insert_text((72, 124), "An invented summary.", fontsize=10, fontname="helv")
     return _save(doc, Path(out_dir) / "running_header_only.pdf")
+
+
+def build_repeating_header(out_dir: Path) -> Path:
+    """Two pages with the same running header in the folio band, and no TM/TO identifier."""
+    doc = pymupdf.open()
+    for n in range(1, 3):
+        page = doc.new_page(width=PORTRAIT[0], height=PORTRAIT[1])
+        page.insert_text((72, 40), "OPERATOR'S MANUAL", fontsize=9, fontname="helv")
+        page.insert_text((72, 120), f"Invented body text for page {n}.", fontsize=11, fontname="helv")
+    return _save(doc, Path(out_dir) / "repeating_header.pdf")
+
+
+def build_repeating_footer(out_dir: Path) -> Path:
+    """Two pages with the same running footer in the folio band, and no identifier or header."""
+    doc = pymupdf.open()
+    footer_y = PORTRAIT[1] - 40  # 40 pt from the bottom; inside FOLIO_BAND_FRACTION (0.08)
+    for n in range(1, 3):
+        page = doc.new_page(width=PORTRAIT[0], height=PORTRAIT[1])
+        page.insert_text((72, 120), f"Invented body text for page {n}.", fontsize=11, fontname="helv")
+        page.insert_text((72, footer_y), "Change 1", fontsize=9, fontname="helv")
+    return _save(doc, Path(out_dir) / "repeating_footer.pdf")
+
+
+def build_one_page_header(out_dir: Path) -> Path:
+    """A header-band line on a single page is not a running folio (it does not repeat across pages)."""
+    doc = pymupdf.open()
+    page = doc.new_page(width=PORTRAIT[0], height=PORTRAIT[1])
+    page.insert_text((72, 40), "OPERATOR'S MANUAL", fontsize=9, fontname="helv")
+    page.insert_text((72, 120), "Invented body text.", fontsize=11, fontname="helv")
+    return _save(doc, Path(out_dir) / "one_page_header.pdf")
+
+
+def build_page_number_footers_with_abstract(out_dir: Path) -> Path:
+    """An academic heading plus changing page-number footers: the numbers are not a repeating folio."""
+    doc = pymupdf.open()
+    footer_y = PORTRAIT[1] - 40
+    for n in range(1, 3):
+        page = doc.new_page(width=PORTRAIT[0], height=PORTRAIT[1])
+        if n == 1:
+            page.insert_text((72, 100), "Abstract", fontsize=13, fontname="hebo")
+            page.insert_text((72, 124), "An invented summary.", fontsize=10, fontname="helv")
+        else:
+            page.insert_text((72, 120), "Invented body text.", fontsize=11, fontname="helv")
+        page.insert_text((300, footer_y), str(n), fontsize=9, fontname="helv")
+    return _save(doc, Path(out_dir) / "page_numbers_with_abstract.pdf")
+
+
+def build_folio_pages_without_identifier(out_dir: Path) -> Path:
+    """Two invented back-matter pages with a repeating header and no TM/TO identifier.
+
+    Modelled on the *layout* of a manual's last leaves (a table-like page and a short
+    identifier line that sits above the footer band). The text is invented; this is not
+    a copy of a real manual. The header is the signal the 801-802 extract of TM-9 is
+    missing: that extract has no text in the folio bands.
+    """
+    doc = pymupdf.open()
+    p1 = doc.new_page(width=PORTRAIT[0], height=PORTRAIT[1])
+    p1.insert_text((72, 40), "OPERATOR'S MANUAL", fontsize=9, fontname="helv")
+    p1.insert_text((72, 120), "INVENTED UNITS AND EQUIVALENTS", fontsize=12, fontname="hebo")
+    p1.insert_text((72, 150), "1 invented-unit = 10 smaller-units", fontsize=11, fontname="helv")
+    p1.insert_text((72, 170), "1 larger-unit = 100 invented-units", fontsize=11, fontname="helv")
+    p2 = doc.new_page(width=PORTRAIT[0], height=PORTRAIT[1])
+    p2.insert_text((72, 40), "OPERATOR'S MANUAL", fontsize=9, fontname="helv")
+    # Same placement as a PIN line that sits above the footer band (y ~ 711 from the top).
+    p2.insert_text((72, 711), "TAG: 000000-000", fontsize=11, fontname="helv")
+    return _save(doc, Path(out_dir) / "folio_pages_without_identifier.pdf")

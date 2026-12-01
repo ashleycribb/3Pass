@@ -54,8 +54,10 @@ sys.path.insert(0, str(ROOT / "tests" / "fixtures" / "verified_pdf"))
 
 from scripts.verified_pdf import agent_tool as at  # noqa: E402
 from make_document_type_pdf import (  # noqa: E402
-    build_financial, build_form, build_form_lookalike, build_letter,
-    build_manual_id_mid_page_only, build_running_header_only,
+    build_financial, build_folio_pages_without_identifier, build_form,
+    build_form_lookalike, build_letter, build_manual_id_mid_page_only,
+    build_one_page_header, build_page_number_footers_with_abstract,
+    build_repeating_footer, build_repeating_header, build_running_header_only,
     build_scholarly_and_manual, build_slides,
 )
 from make_technical_manual_pdf import build_manual, build_scanned  # noqa: E402
@@ -157,11 +159,21 @@ def test_a_table_of_labels_without_a_form_field_is_not_a_form(dt, tmp_path):
     assert rec["type"] is None
 
 
-def test_running_header_text_alone_is_not_a_manual_signal(dt, tmp_path):
+def test_running_header_plus_scholarly_heading_abstains(dt, tmp_path):
+    """A repeating header is a technical_manual signal; with a scholarly heading the types conflict.
+
+    Flagged edit of test_running_header_text_alone_is_not_a_manual_signal. Ashley approved
+    repeating header/footer bands as a technical_manual signal, so this fixture (a journal-style
+    running header plus Abstract) is no longer accepted as academic_paper. The assertion that
+    there is no TM/TO identifier is kept. The type must not be guessed; both types are named.
+    """
     rec = dt.detect_document_type(build_running_header_only(tmp_path))
-    assert rec["status"] == "accepted"
-    assert rec["type"] == "academic_paper"
+    assert rec["status"] == "abstained"
+    assert rec["type"] is None
     assert rec["signals"]["manual_identifiers"] == []
+    assert rec["signals"]["running_folios"]
+    assert {hit["text"] for hit in rec["signals"]["running_folios"]} == {"Journal of Invented Results"}
+    assert rec["conflicts"] == ["academic_paper", "technical_manual"]
 
 
 def test_manual_identifier_outside_the_folio_bands_is_not_a_signal(dt, tmp_path):
@@ -500,3 +512,161 @@ def test_hrefs_and_manifest_paths_use_posix_slashes(tmp_path, monkeypatch):
             assert "\\" not in href, href
     manifest_text = (conv_dir / "manifest.json").read_text(encoding="utf-8")
     assert "\\\\" not in manifest_text
+
+
+# ------------------------------------------------------------ repeating folios (approved signal)
+
+def test_repeating_header_in_folio_bands_is_accepted_as_technical_manual(dt, tmp_path):
+    rec = dt.detect_document_type(build_repeating_header(tmp_path))
+    assert rec["status"] == "accepted"
+    assert rec["type"] == "technical_manual"
+    assert rec["profile"] == "technical_manual"
+    assert rec["signals"]["manual_identifiers"] == []
+    hits = rec["signals"]["running_folios"]
+    assert {h["band"] for h in hits} == {"header"}
+    assert {h["text"] for h in hits} == {"OPERATOR'S MANUAL"}
+    assert [h["page"] for h in hits] == [1, 2]
+
+
+def test_repeating_footer_in_folio_bands_is_accepted_as_technical_manual(dt, tmp_path):
+    rec = dt.detect_document_type(build_repeating_footer(tmp_path))
+    assert rec["status"] == "accepted"
+    assert rec["type"] == "technical_manual"
+    assert rec["signals"]["manual_identifiers"] == []
+    hits = rec["signals"]["running_folios"]
+    assert {h["band"] for h in hits} == {"footer"}
+    assert {h["text"] for h in hits} == {"Change 1"}
+    assert [h["page"] for h in hits] == [1, 2]
+
+
+def test_one_page_header_is_not_a_repeating_folio(dt, tmp_path):
+    rec = dt.detect_document_type(build_one_page_header(tmp_path))
+    assert rec["signals"]["running_folios"] == []
+    assert rec["status"] == "abstained"
+    assert rec["type"] is None
+
+
+def test_changing_page_number_footers_are_not_a_repeating_folio(dt, tmp_path):
+    rec = dt.detect_document_type(build_page_number_footers_with_abstract(tmp_path))
+    assert rec["signals"]["running_folios"] == []
+    assert rec["status"] == "accepted"
+    assert rec["type"] == "academic_paper"
+
+
+def test_folio_pages_without_an_identifier_are_accepted_as_technical_manual(dt, tmp_path):
+    """Stand-in for a manual's last leaves that have a running header but no TM/TO id.
+
+    The real TM-9 801-802 extract is not used here (license of that file is not settled).
+    That extract also has no text in the folio bands, so this fixture supplies the header
+    the extract is missing.
+    """
+    rec = dt.detect_document_type(build_folio_pages_without_identifier(tmp_path))
+    assert rec["status"] == "accepted"
+    assert rec["type"] == "technical_manual"
+    assert rec["signals"]["manual_identifiers"] == []
+    assert {h["text"] for h in rec["signals"]["running_folios"]} == {"OPERATOR'S MANUAL"}
+
+
+# ------------------------------------------------------------ declarative templates
+
+def _write_templates(dir: Path, templates: list) -> Path:
+    """Write a templates directory (index.json + one file per type) and return it."""
+    dir = Path(dir)
+    dir.mkdir(parents=True, exist_ok=True)
+    names = [t["type"] for t in templates]
+    (dir / "index.json").write_text(json.dumps(names), encoding="utf-8")
+    for tmpl in templates:
+        (dir / f"{tmpl['type']}.json").write_text(json.dumps(tmpl, indent=2), encoding="utf-8")
+    return dir
+
+
+def _stock_templates():
+    return [
+        {"type": "academic_paper", "label": "Academic paper", "profile": "academic",
+         "auto_accept": True, "required_signals": ["scholarly_heading"], "required_match": "all",
+         "conflicting_signals": ["manual_identifier", "running_folio", "form_field"]},
+        {"type": "technical_manual", "label": "Technical or military manual", "profile": "technical_manual",
+         "auto_accept": True, "required_signals": ["manual_identifier", "running_folio"],
+         "required_match": "any",
+         "conflicting_signals": ["scholarly_heading", "form_field"]},
+        {"type": "form", "label": "Form", "profile": None, "auto_accept": True,
+         "required_signals": ["form_field"], "required_match": "all",
+         "conflicting_signals": ["scholarly_heading", "manual_identifier", "running_folio"]},
+        {"type": "slide_deck", "label": "Slide deck", "profile": None, "auto_accept": False,
+         "required_signals": [], "required_match": "any", "conflicting_signals": []},
+        {"type": "financial_statement", "label": "Financial statement", "profile": None,
+         "auto_accept": False, "required_signals": [], "required_match": "any",
+         "conflicting_signals": []},
+        {"type": "other", "label": "Other", "profile": None, "auto_accept": False,
+         "required_signals": [], "required_match": "any", "conflicting_signals": []},
+    ]
+
+
+def test_templates_are_loaded_from_a_pathlib_directory(dt):
+    templates = dt.load_templates()
+    names = [t["type"] for t in templates]
+    assert names == list(dt.DOCUMENT_TYPES)
+    assert dt.TEMPLATES_DIR == Path(dt.TEMPLATES_DIR)
+    assert (dt.TEMPLATES_DIR / "index.json").is_file()
+    for tmpl in templates:
+        path = dt.TEMPLATES_DIR / f"{tmpl['type']}.json"
+        assert path.is_file(), path
+        assert "required_signals" in tmpl and "conflicting_signals" in tmpl
+        assert "required_match" in tmpl and "auto_accept" in tmpl
+        assert chr(92) not in path.as_posix()
+
+
+def test_new_type_is_added_by_adding_a_template(dt, tmp_path):
+    templates = [{
+        "type": "parts_list", "label": "Parts list", "profile": None, "auto_accept": True,
+        "required_signals": ["running_folio"], "required_match": "all",
+        "conflicting_signals": [],
+    }]
+    tdir = _write_templates(tmp_path / "templates", templates)
+    loaded = dt.load_templates(tdir)
+    assert [t["type"] for t in loaded] == ["parts_list"]
+    rec = dt.detect_document_type(build_repeating_header(tmp_path / "pdf"), templates_dir=tdir)
+    assert rec["status"] == "accepted"
+    assert rec["type"] == "parts_list"
+    assert rec["profile"] is None
+
+
+def test_detection_uses_the_loaded_templates_not_a_hardcoded_list(dt, tmp_path):
+    """If academic_paper is not auto-accepted in the loaded templates, the scholarly fixture abstains."""
+    templates = _stock_templates()
+    for tmpl in templates:
+        if tmpl["type"] == "academic_paper":
+            tmpl["auto_accept"] = False
+    tdir = _write_templates(tmp_path / "templates", templates)
+    rec = dt.detect_document_type(SAMPLE_PAPER, templates_dir=tdir)
+    assert rec["status"] == "abstained"
+    assert rec["type"] is None
+
+
+def test_missing_templates_directory_fails_closed(dt, tmp_path):
+    missing = tmp_path / "no_such_templates"
+    with pytest.raises(dt.DocumentTypeError, match="template"):
+        dt.load_templates(missing)
+    with pytest.raises(dt.DocumentTypeError, match="template"):
+        dt.detect_document_type(SAMPLE_PAPER, templates_dir=missing)
+
+
+def test_empty_templates_index_fails_closed(dt, tmp_path):
+    tdir = tmp_path / "empty"
+    tdir.mkdir()
+    (tdir / "index.json").write_text("[]", encoding="utf-8")
+    with pytest.raises(dt.DocumentTypeError, match="template"):
+        dt.load_templates(tdir)
+    with pytest.raises(dt.DocumentTypeError, match="template"):
+        dt.detect_document_type(SAMPLE_PAPER, templates_dir=tdir)
+
+
+def test_unknown_signal_name_in_a_template_fails_closed(dt, tmp_path):
+    templates = [{
+        "type": "academic_paper", "label": "Academic paper", "profile": "academic",
+        "auto_accept": True, "required_signals": ["made_up_signal"], "required_match": "all",
+        "conflicting_signals": [],
+    }]
+    tdir = _write_templates(tmp_path / "templates", templates)
+    with pytest.raises(dt.DocumentTypeError, match="signal"):
+        dt.load_templates(tdir)
