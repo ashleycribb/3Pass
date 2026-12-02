@@ -1,0 +1,15 @@
+{
+  "type": "technical_manual",
+  "label": "Technical or military manual",
+  "profile": "technical_manual",
+  "auto_accept": true,
+  "required_signals": [
+    "manual_identifier",
+    "running_folio"
+  ],
+  "required_match": "any",
+  "conflicting_signals": [
+    "scholarly_heading",
+    "form_field"
+  ]
+}

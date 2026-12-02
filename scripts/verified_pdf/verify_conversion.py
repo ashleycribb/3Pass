@@ -737,6 +737,39 @@ def write_report(pdf_path, conv_dir, stem, flags, passed):
     return report
 
 
+def visual_pages_panel(conv_dir) -> str:
+    """The Visual pages panel of the review page, or "" when no visual HTML was written."""
+    visual_files = sorted((Path(conv_dir) / "visual").glob("*.visual.html")) if (Path(conv_dir) / "visual").is_dir() else []
+    if not visual_files:
+        return ""
+    rel = (Path("..") / "visual" / visual_files[0].name).as_posix()
+    return (
+        f'<section id="visual-pages" class="visual-pages">'
+        f"<h2>Visual pages</h2>"
+        f"<p>Page-faithful view for human verification. Held items are outlined, not withheld.</p>"
+        f'<p><a href="{html.escape(rel)}">Open visual pages</a></p>'
+        f'<iframe src="{html.escape(rel)}" title="Visual pages" '
+        f'style="width:100%;min-height:80vh;border:1px solid #ccc"></iframe>'
+        f"</section>"
+    )
+
+
+def _document_type_banner(conv_dir) -> str:
+    """The document-type banner from the conversion manifest, or "" for a conversion made before
+    document types were recorded."""
+    manifest = Path(conv_dir) / "manifest.json"
+    if not manifest.is_file():
+        return ""
+    record = json.loads(manifest.read_text(encoding="utf-8")).get("document_type")
+    if record is None:
+        return ""
+    try:
+        from . import document_type
+    except ImportError:
+        import document_type
+    return document_type.banner_html(record)
+
+
 def write_review_html(conv_dir: Path, rep):
     rows = []
     for f in rep["flags"]:
@@ -744,25 +777,15 @@ def write_review_html(conv_dir: Path, rep):
         rows.append(f"<tr><td>{f['id']}</td><td>{f['page'] or ''}</td><td>{html.escape(f['detail'])}"
                     f"<pre>{html.escape(f.get('extracted') or '')}</pre></td><td>{img}</td></tr>")
     body = "\n".join(rows) or "<tr><td colspan=4>No flags: every automated check passed.</td></tr>"
-    visual_panel = ""
-    visual_files = sorted((Path(conv_dir) / "visual").glob("*.visual.html")) if (Path(conv_dir) / "visual").is_dir() else []
-    if visual_files:
-        rel = (Path("..") / "visual" / visual_files[0].name).as_posix()
-        visual_panel = (
-            f'<section id="visual-pages" class="visual-pages">'
-            f"<h2>Visual pages</h2>"
-            f"<p>Page-faithful view for human verification. Held items are outlined, not withheld.</p>"
-            f'<p><a href="{html.escape(rel)}">Open visual pages</a></p>'
-            f'<iframe src="{html.escape(rel)}" title="Visual pages" '
-            f'style="width:100%;min-height:80vh;border:1px solid #ccc"></iframe>'
-            f"</section>"
-        )
+    visual_panel = visual_pages_panel(conv_dir)
+    type_banner = _document_type_banner(conv_dir)
     (conv_dir / "review" / "review.html").write_text(f"""<!doctype html><meta charset="utf-8">
 <title>Review: {html.escape(rep['source_pdf'])}</title>
 <style>body{{font-family:system-ui,sans-serif;margin:2rem;color:#222}}table{{border-collapse:collapse;width:100%}}
 td,th{{border:1px solid #ccc;padding:.4rem;vertical-align:top;font-size:14px}}img{{max-width:420px}}
 pre{{white-space:pre-wrap;background:#f6f6f6;padding:.3rem}}</style>
 <h1>Conversion review: {html.escape(rep['source_pdf'])}</h1>
+{type_banner}
 <p>Status: <b>{rep['status']}</b>. Checks passed: {html.escape(json.dumps(rep['checks_passed']))}.
 Flags: {html.escape(json.dumps(rep['flag_counts']))}.</p>
 <p>For each flag, compare the PDF crop with the output, fix the .md/.html if needed, then record a decision

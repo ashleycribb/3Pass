@@ -111,3 +111,14 @@ This is the human procedure for scan-agreement and held scan blocks, in addition
    - `evidence.ocr_text_sha256` — both OCR texts' hashes
    - `evidence.crop_sha256`
 4. **The tool never auto-promotes.** Dual-OCR agreement never sets `verified`. Only a named human can set `human_verified`.
+
+## Document type (the first step of ingest)
+
+Before any extraction profile runs, ingest names the document type of the whole file (not the per-page class). The record is in `manifest.json` under `document_type`, on the review page as a banner, and on the visual HTML `<body>` as `data-document-type` and `data-detection-status`.
+
+- Types are declared in `scripts/verified_pdf/document_type_templates/` (one JSON file per type, plus `index.json`). A new type is added by adding a template. Each template lists `required_signals`, `required_match` (`all` or `any`), `conflicting_signals`, `auto_accept`, and `profile`.
+- `accepted`: exactly one type's required signals are satisfied and none of that type's conflicting signals are present. Today that covers `academic_paper` (a lone "Abstract" or "References" heading), `technical_manual` (a `TM <n>-<n>` or `TO <n>-<n>` identifier in the header or footer band, or the same running header/footer text across more than one page), and `form` (a PDF form field). Nothing else is auto-accepted. A one-page header, or changing page numbers alone, is not a running folio.
+- `abstained`: no required signal, or a type's conflicting signals are present. Ingest returns `NEEDS_DOCUMENT_TYPE` with a question, runs no converter, GROBID or verification, and does not use the academic profile. It still writes the visual HTML.
+- `human_set`: a person answered. `--profile` is the primary human answer for a type that has a profile (no reviewer). `--document-type` plus `--reviewer` remains valid. The answer is used as given.
+- A type with no extraction profile yet (`form`, `slide_deck`, `financial_statement`, `other`) returns `STRUCTURED_EXTRACTION_HELD`: visual HTML is written, structured extraction waits. Treat it like `FAILED` for content: no verified view exists.
+- `rebuild` uses the recorded profile when `--profile` is not given, and refuses a held or unresolved conversion.
